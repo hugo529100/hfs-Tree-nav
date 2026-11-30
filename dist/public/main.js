@@ -812,103 +812,10 @@ function getRootLabel() {
         })
     }
 
-    // ---- List-cache（frozen list mode）---------------------------------------------------
-    // 超大資料夾被 List-cache 凍結後，原生頁面一次只載入一頁（HFS.state.list 只有已載入
-    // 的那幾頁），直接拿它建樹會少掉後面的資料夾。此時改用 Tree-nav 自己的 get_file_list
-    // 向後端要完整清單：List-cache 對非 SSE 請求會回整份 frozen listing。
-    const LC_META_TTL = 30 * 1000
-    const lcMetaCache = new Map()  // uri -> { at, frozen }
-    const frozenUris = new Set()   // 已確認 frozen 的分支：不讓原生分頁清單覆蓋
-    const frozenStats = new Map()  // uri -> { folders, files }：凍結清單的真實數量
-
-    function listCacheAvailable() {
-        try {
-            if (HFS.plugins && HFS.plugins['List-cache']) return true
-        } catch {}
-        try {
-            return !!document.querySelector('script[plugin="List-cache"]')
-        } catch { return false }
-    }
-
-    async function isFrozenFolder(uri) {
-        if (!listCacheAvailable() || typeof HFS.customRestCall !== 'function') return false
-        const now = Date.now()
-        const hit = lcMetaCache.get(uri)
-        if (hit && now - hit.at < LC_META_TTL) return hit.frozen
-        let frozen = false
-        try {
-            const res = await HFS.customRestCall('lc_meta', { uri })
-            frozen = Boolean(res && res.frozen && Number(res.pages) > 1 && Number(res.count) > 0)
-        } catch {}
-        lcMetaCache.set(uri, { at: now, frozen })
-        return frozen
-    }
-
-    async function fetchFullList(uri) {
-        const url = '/~/api/get_file_list?uri=' + encodeURIComponent(uri)
-        // 走原始 fetch：不讓 installGetFileListTap 把這份完整清單分享給原生頁面，
-        // 否則會破壞 List-cache 的分頁載入
-        const f = origFetchRef.current || window.fetch.bind(window)
-        const r = await f(url, { credentials: 'same-origin' })
-        if (!r.ok) throw new Error('get_file_list failed ' + r.status)
-        const data = await r.json()
-        if (!data || !Array.isArray(data.list)) throw new Error('bad listing')
-        return data.list
-    }
-
-    function summarizeFrozenList(list) {
-        let folders = 0
-        let files = 0
-        let bytes = 0
-        for (const x of list) {
-            if (!x || typeof x.n !== 'string') continue
-            if (x.isFolder === true || x.n.endsWith('/')) folders++
-            else {
-                files++
-                bytes += Number(x.s) || 0
-            }
-        }
-        return { folders, files, bytes }
-    }
-
-    function formatByteSize(bytes) {
-        const unit = Number(HFS.kb) > 0 ? Number(HFS.kb) : 1000
-        const n = Number(bytes) || 0
-        if (n < unit) return n + ' B'
-        const units = ['KB', 'MB', 'GB', 'TB']
-        let v = n / unit
-        let i = 0
-        while (v >= unit && i < units.length - 1) {
-            v /= unit
-            i++
-        }
-        return (v >= 100 ? Math.round(v) : v.toFixed(1)) + ' ' + units[i]
-    }
-
-    function frozenFolderStats(uri) {
-        return frozenStats.get(canonicalUri(uri)) || null
-    }
-
     async function fetchDirs(uri) {
         uri = canonicalUri(uri)
         const nativeList = await waitForNativeList(uri)
-        if (nativeList !== null) {
-            // 只有「目前頁面」會走到這裡；凍結資料夾的原生 list 只含已載入的幾頁，
-            // 改向後端要完整清單（非目前頁面的資料夾本來就會自己 fetch，不受影響）
-            if (await isFrozenFolder(uri)) {
-                frozenUris.add(uri)
-                try {
-                    const full = await fetchFullList(uri)
-                    if (full) {
-                        frozenStats.set(uri, summarizeFrozenList(full))
-                        return buildDirsFromList(uri, full)
-                    }
-                } catch (e) {
-                    console.warn('[Tree-nav] frozen folder full list failed', uri, e)
-                }
-            }
-            return buildDirsFromList(uri, nativeList)
-        }
+        if (nativeList !== null) return buildDirsFromList(uri, nativeList)
         const url = '/~/api/get_file_list?uri=' + encodeURIComponent(uri)
         const r = await fetch(url, { credentials: 'same-origin' })
         if (!r.ok) throw new Error('get_file_list failed ' + r.status)
@@ -969,9 +876,6 @@ function getRootLabel() {
 
     function upsertNodeByList(uri, list) {
         uri = canonicalUri(uri)
-        // frozen 分支的完整資料夾清單由 fetchDirs 取得；原生頁面只有分頁資料，
-        // 不能拿來覆蓋（否則後面的資料夾會被裁掉）
-        if (frozenUris.has(uri)) return false
 
         if (uri === '/') {
             const root = ensureRootNode()
@@ -1046,7 +950,6 @@ function getRootLabel() {
         return node.children || []
     }
 
-    const origFetchRef = { current: null }
     const GET_LIST_RE = /\/~\/api\/get_file_list(?:\?|$)/
     const sharedListFetches = new Map()
     const LIST_SHARE_TTL = 300
@@ -1074,7 +977,6 @@ function getRootLabel() {
         window.__treeNavListTapInstalled = true
 
         const origFetch = window.fetch.bind(window)
-        origFetchRef.current = origFetch
 
         window.fetch = async function (input, init) {
             let url = ''
@@ -1617,16 +1519,6 @@ function getRootLabel() {
 
         function readFolderStats() {
             try {
-                // frozen 資料夾的原生 #folder-stats 只算「已載入那一頁」，會顯示成
-                // 50 folders 之類的錯誤數字；改用完整清單算出的真實數量
-                const frozen = frozenFolderStats(readCurrentUri())
-                if (frozen) {
-                    const parts = []
-                    if (frozen.files > 0) parts.push(frozen.files + (frozen.files === 1 ? ' file' : ' files'))
-                    if (frozen.folders > 0) parts.push(frozen.folders + (frozen.folders === 1 ? ' folder' : ' folders'))
-                    if (parts.length) parts.push(formatByteSize(frozen.bytes))
-                    return parts.length ? parts.join(', ') : 'empty'
-                }
                 const el = document.querySelector('#folder-stats')
                 if (!el) return ''
                 return (el.textContent || '').trim()
