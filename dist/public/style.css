@@ -988,7 +988,8 @@ body.tree-resizing .bottom-bar-stack-positioner {
     border-radius: 3px;
     color: var(--text);
     white-space: nowrap;
-    touch-action: none;
+    touch-action: pan-y;
+    -webkit-touch-callout: none;
     user-select: none;
     transition: background-color .15s ease, color .15s ease;
 }

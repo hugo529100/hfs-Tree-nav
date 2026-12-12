@@ -1353,6 +1353,7 @@ function getRootLabel() {
             if (d) {
                 if (d.timer) clearTimeout(d.timer)
                 if (d.move) window.removeEventListener('pointermove', d.move)
+                if (d.touch) window.removeEventListener('touchmove', d.touch)
                 if (d.up) {
                     window.removeEventListener('pointerup', d.up)
                     window.removeEventListener('pointercancel', d.up)
@@ -1393,6 +1394,7 @@ function getRootLabel() {
             }
             dragRef.current = null
             if (d.move) window.removeEventListener('pointermove', d.move)
+            if (d.touch) window.removeEventListener('touchmove', d.touch)
             if (d.up) {
                 window.removeEventListener('pointerup', d.up)
                 window.removeEventListener('pointercancel', d.up)
@@ -1422,12 +1424,14 @@ function getRootLabel() {
             dragOrderRef.current = Array.from(starred.keys())
             const move = e => onWindowPointerMove(e)
             const up = e => finishDrag(e)
-            dragRef.current = { uri, pointerId, active: true, move, up }
+            const touch = e => { if (e.cancelable) e.preventDefault() }
+            dragRef.current = { uri, pointerId, active: true, move, up, touch }
             setDragUri(uri)
             setDragOrder(dragOrderRef.current)
             suppressClickRef.current = true
             document.body.classList.add('tree-star-dragging')
             window.addEventListener('pointermove', move, { passive: false })
+            window.addEventListener('touchmove', touch, { passive: false })
             window.addEventListener('pointerup', up)
             window.addEventListener('pointercancel', up)
             setTimeout(() => { suppressClickRef.current = false }, 1200)
@@ -1480,6 +1484,7 @@ function getRootLabel() {
                     title: it.uri,
                     'data-uri': it.uri,
                     onClick: e => onRowClick(e, it.uri),
+                    onContextMenu: e => e.preventDefault(),
                     onPointerDown: onRowPointerDown,
                     onPointerMove: onRowPointerMove,
                     onPointerUp: onRowPointerUp,
