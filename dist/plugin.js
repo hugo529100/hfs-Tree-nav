@@ -1,7 +1,8 @@
 exports.repo = "hugo529100/hfs-Tree-nav"
-exports.version = 3.9
+exports.version = 3.10
 exports.description = "Tree navigation sidebar: jump quickly between folders at any depth to cut/copy/move files easily, with starred shortcuts."
 exports.changelog = [
+    { "version": 3.10, "message": "Added Tiles-plus Shooting time support to the tree sort" },
     { "version": 3.8, "message": "Removed List-cache coupling: no lc_meta/frozen caches, use HFS's normal listing and folder stats" },
 ]
 exports.apiRequired = 9.6

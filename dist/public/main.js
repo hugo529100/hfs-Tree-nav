@@ -543,6 +543,13 @@ function getRootLabel() {
         const c = getSortConfig()
         const collator = new Intl.Collator(undefined, { numeric: c.numerics, sensitivity: 'base' })
         const arr = list.slice()
+        if (c.sortBy === 'shooting') {
+            try {
+                const api = HFS.short && HFS.short.shooting
+                if (api && typeof api.sort === 'function')
+                    return api.sort(arr)
+            } catch {}
+        }
         arr.sort((a, b) => {
             if (c.foldersFirst) {
                 const fa = a.isFolder ? 0 : 1
@@ -551,6 +558,11 @@ function getRootLabel() {
             }
             let cmp = 0
             if (c.sortBy === 'size') cmp = (a.size || 0) - (b.size || 0)
+            else if (c.sortBy === 'shooting') {
+                const ta = a.shot !== undefined && a.shot !== null ? a.shot : (a.mtime ? new Date(a.mtime).getTime() : 0)
+                const tb = b.shot !== undefined && b.shot !== null ? b.shot : (b.mtime ? new Date(b.mtime).getTime() : 0)
+                cmp = (Number.isFinite(Number(ta)) ? Number(ta) : 0) - (Number.isFinite(Number(tb)) ? Number(tb) : 0)
+            }
             else if (['time', 'creation', 'mtime'].includes(c.sortBy)) {
                 const ta = a.mtime ? new Date(a.mtime).getTime() : 0
                 const tb = b.mtime ? new Date(b.mtime).getTime() : 0
@@ -659,12 +671,16 @@ function getRootLabel() {
         }
         return 0
     }
-    function ffoSortEntries(list) {
+    function ffoSortEntries(list, tieCompare) {
         const arr = list.slice()
         const decorated = arr.map((it, i) => ({ it, i }))
         decorated.sort((x, y) => {
             const c = ffoCompare(x.it, y.it)
             if (c !== 0) return c
+            if (typeof tieCompare === 'function') {
+                const t = tieCompare(x.it, y.it)
+                if (t) return t
+            }
             return x.i - y.i
         })
         return decorated.map(d => d.it)
@@ -720,8 +736,12 @@ function getRootLabel() {
                 const childUri = x.uri ? canonicalUri(x.uri) : canonicalUri(uri + rawName)
                 return {
                     name, uri: childUri, raw: rawName,
+                    n: x.n,
                     isFolder: true, size: 0,
                     mtime: x.m || x.c || null,
+                    shot: x.shot,
+                    shotSeq: x.shotSeq,
+                    shotSeqPrefix: x.shotSeqPrefix,
                     comment: (nativeDomComments && nativeDomComments.get(childUri)) || x.comment || x.commentText || '',
                     children: [],
                 }
@@ -744,7 +764,8 @@ function getRootLabel() {
                 return ia - ib
             })
         } else if (isFixedFolderOrderEnabled()) {
-            dirs = ffoSortEntries(dirs)
+            const api = getSortConfig().sortBy === 'shooting' && HFS.short && HFS.short.shooting
+            dirs = ffoSortEntries(dirs, api && typeof api.compare === 'function' ? api.compare : null)
         } else {
             dirs = sortEntries(dirs)
         }
